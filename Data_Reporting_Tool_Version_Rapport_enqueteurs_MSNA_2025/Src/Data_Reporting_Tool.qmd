@@ -1,0 +1,161 @@
+---
+title: "AnalysisTool – MSNA 2025"
+format:
+  html:
+    toc: true
+    number-sections: true
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r, results='asis'}
+rm(list = ls())
+
+## Chargement des librairies nécessaires
+
+library(pacman) 
+pacman::p_load( openxlsx, dplyr, tidyr, stringr, htmltools, pagedown, quarto, knitr)
+
+## Chargement de la base de données
+kobo_survey <- read.xlsx( xlsxFile = "../Input/Kobo fin collecte MSNA 2025.xlsx",  sheet = "survey" )  %>% 
+               filter( !type %in% c("note", "start", "end", "audit", "deviceid", "begin group", "end group") ) %>% 
+               separate(col = "type", 
+                        into = c("type", "list_name"), 
+                        sep = " "
+               ) %>% 
+               select(type, list_name, name, label, format) 
+
+
+kobo_choices <- read.xlsx( xlsxFile = "../Input/Kobo fin collecte MSNA 2025.xlsx", sheet = "choices" ) %>% 
+                rename(choices_label = label , choices_name = name) %>% 
+                select(list_name, choices_name, choices_label)
+
+kobo_choices <- kobo_survey %>% left_join(kobo_choices, by = "list_name")
+             
+
+dbase <- read.xlsx( xlsxFile = "../Input/Rapport_de_fin_de_collecte_MSNA_2025.xlsx", sheet = 1) 
+
+dbase <-  dbase %>% 
+          mutate( date_rapport = as.Date(date_rapport, origin = "1899-12-30"),
+                  date_debut_collecte = as.Date(date_debut_collecte, origin = "1899-12-30"),
+                  date_fin_collecte = as.Date(date_fin_collecte, origin = "1899-12-27")
+          )
+          
+          
+  
+
+list_questions <- kobo_survey$name
+all_html <- ""
+```
+
+```{r}
+dbase <- dbase %>% filter(enum_base == "Bobo")
+
+for(i in 1: nrow(dbase) ) { #
+  sub_data <- dbase %>% slice(i)
+  print(sub_data$`_uuid`)
+  
+  # Titre
+  titre <- paste0("<div style='font-weight:bold; font-size:40px; text-align: center;'>","Rapport Enqueteur MSNA 2025","</div> <br>")
+  
+  # Logo
+  logo_url <- paste0("../Input/images/Logo_Reach_RGB_1.png")
+  
+  logo <- paste0(
+          "<div>
+          <img style='max-width:350px; height:auto; font-style:italic; display:block; margin:auto;' src='", knitr::image_uri(logo_url), "'>",
+          "</div><br><br><br>"
+  )
+  
+  all_html <- paste0(titre, logo )
+  
+  
+  for(question in kobo_survey$name) {
+    sub_kobo_tool <- kobo_survey %>% filter(name == question)
+    label <- sub_kobo_tool$label
+    reponse <- sub_data[[question]]
+    format_output <- sub_kobo_tool$format
+    
+    if(!is.na(reponse)){
+          if(format_output == "court"){
+              text <- paste0("<div> <span style='font-weight:bold; color:black';>", label, " </span> : 
+                             <span>", reponse, "</span>  </div> <br><br>")
+          }
+          else if(format_output == "long"){
+              text <- paste0("<div> <span style='font-weight:bold; color:black';>", label, " </span> <br> 
+                             <span>", reponse, "</span>  </div> <br><br>")
+          }
+          else if(format_output == "list"){
+              reponse <- str_split(reponse, pattern = " ", n = Inf )[[1]]
+              
+              reponse <- kobo_choices %>% 
+                         filter(name == question & choices_name %in% reponse) %>% 
+                         select(choices_name, choices_label) %>% 
+                         pull(choices_label) %>% 
+                         unique()
+      
+              text <- paste0(
+                "<div> <span style='font-weight:bold; color:black';>", label, " </span> <br> 
+                  <ul style='margin:0; padding-left:20px;'>",
+                      paste0( "<li>", reponse,  "</li>", collapse = ""),
+                  "</ul>",
+                "</div>
+                <br><br>"
+              )
+          }
+          else if(format_output == "image"){
+              dir(path = "Output/")
+              reponse <- paste0("../Input/images/attachments/c0aa4821ae8f4f57b92b4d69a958c0ec/",sub_data$`_uuid`, "/", reponse )
+              reponse_abs <- normalizePath(reponse, winslash = "/", mustWork = TRUE)
+
+              
+              text <- paste0(
+                      "<div style='font-weight:bold; color:black'; font-size: 13px;'>", label, 
+                      "</span> : <br> ",
+                      "<img src='",  knitr::image_uri(reponse_abs), 
+                      "' style='max-width:135px; height:auto; font-style:italic;'>",
+                      "</div><br><hr>"
+              )
+          }      
+    } else {
+          next
+    }
+    
+    all_html <- paste0(all_html, text)
+  }
+  
+  dir()
+  dir(path = "../Output/")
+  # Sortie HML
+  save_html(HTML(all_html), file = paste0("../Output/", sub_data$enum_base, "/", sub_data$enum_id, ".html")) 
+  # Convertir en PDF
+  chrome_print(input = paste0("../Output/", sub_data$enum_base, "/", sub_data$enum_id, ".html"), output = paste0("../Output/", sub_data$enum_base, "/", sub_data$enum_id, ".pdf")  )
+  
+  
+  all_html <- ""
+  
+}
+
+# Retourne l'objet
+htmltools::HTML(all_html)
+```
+
+```{r}
+
+dbase <- read.xlsx( xlsxFile = "../Input/Rapport_de_fin_de_collecte_MSNA_2025.xlsx", sheet = 1)
+
+Repport <-  dbase %>%
+          group_by(enum_base) %>%
+          mutate(n = n()) %>%
+          distinct(enum_base, enum_id, n)
+
+
+
+
+openxlsx::write.xlsx(x = Repport, file = "../Output/Rapport_Soumissions_enqueteurs.xlsx")
+
+
+
+```

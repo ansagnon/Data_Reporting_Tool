@@ -1,0 +1,196 @@
+---
+title: "AnalysisTool – MSNA 2025"
+format:
+  html:
+    toc: true
+    number-sections: true
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r, results='asis'}
+rm(list = ls())
+
+## Chargement des librairies nécessaires
+library(pacman) 
+pacman::p_load( openxlsx, dplyr, tidyr, stringr, htmltools, pagedown, quarto, knitr)
+
+## Liste des variables de la base de données
+all_variables <- c("start", "end", "today", "deviceid", "titre", "intro", "organisation", "superviseur_id", "base", "enum_id", 
+                   "consigne", "q1", "q1_check", "q2", "q2_check", "q3", "q3_check", "q4", "q4_check", "q5", "q5_check", "q6", "q6_check", 
+                   "q7", "q7_check", "q8", "q8_check", "q9", "q9_check", "q10", "q10_check", "q11", "q11_check", "q12", "q12_check", 
+                   "q13", "q13_check", "q14", "q14_check", "q15", "q15_check", "q16", "q16_check", "q17", "q17_check", "q18", "q18_check", 
+                   "q19", "q19_check", "q20", "q20_check", "total_points", "consigne2", "q_synthese_1", "q_synthese_2", "q_synthese_3", 
+                   "q_synthese_4", "commentaire_final", "_id", "_uuid", "_submission_time","_validation_status", "_notes", "_status",
+                   "_submitted_by", "__version__", "_tags", "_index")
+
+# Enquêtes a supprimer car ajouter pour des test ou incohérent
+uuid_delete <- c("4a79b7f7-b791-4457-a55a-5f091d316def")
+
+
+## Chargement de la base de données
+kobo_survey <- read.xlsx( xlsxFile = "../Input/XLSForm Test des enqueteurs MSNA 2026.xlsx",  sheet = "survey" )%>% 
+               # filter( !type %in% c("note", "start", "end", "audit", "deviceid", "begin group", "end group") ) %>% 
+               filter(!format %in% "none") |> 
+               separate(col = "type", into = c("type", "list_name"),  sep = " ") %>% 
+               select(type, list_name, name, label, format) 
+
+
+kobo_choices <- read.xlsx( xlsxFile = "../Input/XLSForm Test des enqueteurs MSNA 2026.xlsx", sheet = "choices" ) %>% 
+                rename(choices_label = label , choices_name = name) %>% 
+                select(list_name, choices_name, choices_label)
+
+# kobo_choices <- kobo_survey %>% left_join(kobo_choices, by = "list_name")
+kobo_choices <- kobo_survey %>%
+                filter(type %in% c("select_one", "select_multiple")) %>%
+                select(question_name = name, list_name) %>%
+                left_join(kobo_choices, by = "list_name")
+
+# Dans le cadre de la réalisation du test des enquêteurs MSNA 2026, la première version du questionnaire déployé est en réalité le 
+# questionnaire de la collecte de données a proprement parlé. Une mise a jour ultérieure a permis d'avoir le questionnaire du test.
+# Ainsi un 1er niveau de traitement devrait permettre d'isoler les données du test des enquêteur
+getSheetNames(file = "../Input/Dataset Test_des_enqueteurs_MSNA_2026.xlsx")
+dbase <- read.xlsx(xlsxFile = "../Input/Dataset Test_des_enqueteurs_MSNA_2026.xlsx", sheet = "BFA2601_KOBO_MSNA_V01_TEST D...") |> 
+         filter(is.na(consent_1) & !(`_uuid` %in% uuid_delete) ) |> 
+         select(all_of(all_variables))
+  
+## Gestion des dates             
+dbase <- dbase |>
+         mutate( date_rapport        = as.Date(as.numeric(today), origin = "1899-12-30"),
+                 date_debut_collecte = as.POSIXct(as.numeric(start) * 86400, origin = "1899-12-30", tz = "UTC"),
+                 date_fin_collecte   = as.POSIXct(as.numeric(end)   * 86400, origin = "1899-12-30", tz = "UTC"),
+                 duree_remplissage   = round( as.numeric(difftime(date_fin_collecte, date_debut_collecte, units = "mins")), 2)
+         )
+          
+
+## Remplacement des codes par les labels
+for (i in unique(kobo_choices$question_name)) {
+
+  correspondance <- kobo_choices %>% filter(question_name == i)
+  dbase[[i]] <- correspondance$choices_label[match(as.character(dbase[[i]]), as.character(correspondance$choices_name))]
+}
+          
+  
+
+list_questions <- kobo_survey$name
+all_html <- ""
+```
+
+```{r}
+unique(dbase$superviseur_id)
+# TOUJOURS RENSEIGNE UN DOSSIER A LA FOIS
+dbase <- dbase %>% filter(superviseur_id == "2. REACH_2")
+
+
+
+
+for(i in 1: nrow(dbase) ) { #
+  sub_data <- dbase %>% slice(i)
+  print("--------------------")
+  print(sub_data$enum_id)
+  
+  # Titre
+  titre <- paste0("<div style='font-weight:bold; font-size:40px; text-align: center;'>","Rapport Test Enqueteur MSNA 2026","</div> <br>")
+  
+  # Logo
+  logo_url <- paste0("../Input/images/Logo_Reach_RGB_1.png")
+  
+  logo <- paste0(
+          "<div>
+          <img style='max-width:350px; height:auto; font-style:italic; display:block; margin:auto;' src='", knitr::image_uri(logo_url), "'>",
+          "</div><br><br><br>"
+  )
+  
+  all_html <- paste0(titre, logo )
+  
+  
+  for(question in kobo_survey$name) {
+    # print(question)
+    sub_kobo_tool <- kobo_survey %>% filter(name == question)
+    label <- sub_kobo_tool$label
+    reponse <- sub_data[[question]]
+    format_output <- sub_kobo_tool$format
+    
+    if(!is.na(reponse)){
+          if(format_output == "court"){
+              text <- paste0("<div> <span style='font-weight:bold; color:black';>", label, " </span> : 
+                             <span>", reponse, "</span>  </div> <br><br>")
+          }
+          else if(format_output == "long"){
+              text <- paste0("<div> <span style='font-weight:bold; color:black';>", label, " </span> <br> 
+                             <span>", reponse, "</span>  </div> <br><br>")
+          }
+          else if(format_output == "list"){
+              reponse <- str_split(reponse, pattern = " ", n = Inf )[[1]]
+              
+              # reponse <- kobo_choices %>% 
+              #            filter(name == question & choices_name %in% reponse) %>% 
+              #            select(choices_name, choices_label) %>% 
+              #            pull(choices_label) %>% 
+              #            unique()
+      
+              text <- paste0(
+                "<div> <span style='font-weight:bold; color:black';>", label, " </span> <br> 
+                  <ul style='margin:0; padding-left:20px;'>",
+                      paste0( "<li>", reponse,  "</li>", collapse = ""),
+                  "</ul>",
+                "</div>
+                <br><br>"
+              )
+          }
+          else if(format_output == "image"){
+              dir(path = "Output/")
+              reponse <- paste0("../Input/images/attachments/c0aa4821ae8f4f57b92b4d69a958c0ec/",sub_data$`_uuid`, "/", reponse )
+              reponse_abs <- normalizePath(reponse, winslash = "/", mustWork = TRUE)
+
+              
+              text <- paste0(
+                      "<div style='font-weight:bold; color:black'; font-size: 13px;'>", label, 
+                      "</span> : <br> ",
+                      "<img src='",  knitr::image_uri(reponse_abs), 
+                      "' style='max-width:135px; height:auto; font-style:italic;'>",
+                      "</div><br><hr>"
+              )
+          }      
+    } else {
+          next
+    }
+    
+    all_html <- paste0(all_html, text)
+  }
+  
+  dir()
+  dir(path = "../Output/")
+  # Sortie HML
+  save_html(HTML(all_html), file = paste0("../Output/", sub_data$superviseur_id, "/", sub_data$enum_id, ".html")) 
+  # Convertir en PDF
+  chrome_print(input = paste0("../Output/", sub_data$superviseur_id, "/", sub_data$enum_id, ".html"), output = paste0("../Output/", sub_data$superviseur_id, "/", sub_data$enum_id, ".pdf")  )
+  
+  
+  all_html <- ""
+  
+}
+
+# Retourne l'objet
+htmltools::HTML(all_html)
+```
+
+```{r}
+
+dbase <- read.xlsx( xlsxFile = "../Input/Rapport_de_fin_de_collecte_MSNA_2025.xlsx", sheet = 1)
+
+Repport <-  dbase %>%
+            group_by(enum_base) %>%
+            mutate(n = n()) %>%
+            distinct(superviseur_id, enum_id, n)
+
+
+
+
+openxlsx::write.xlsx(x = Repport, file = "../Output/Rapport_Soumissions_enqueteurs.xlsx")
+
+
+
+```
